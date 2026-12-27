@@ -30,6 +30,11 @@ def main():
     ap.add_argument("--embeddings", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--labels", nargs=2, metavar=("SEED_CSV", "SELECTION_CSV"))
+    ap.add_argument("--combined_labels", default=None,
+                    help="combined_labels.csv (id -> manual label); takes precedence over --labels")
+    ap.add_argument("--browser_labels_out", default=None,
+                    help="If set (with --combined_labels), rewrite the browser labels.csv "
+                         "from combined labels + new predictions")
     args = ap.parse_args()
 
     info = json.load(open(args.model_json))
@@ -54,8 +59,11 @@ def main():
         out = model(x).squeeze(1).numpy()
     scores = out * (info["label_max"] - info["label_min"]) + info["label_min"]
 
-    labels = {}
-    if args.labels:
+    labels, combined_rows = {}, None
+    if args.combined_labels:
+        combined_rows = list(csv.DictReader(open(args.combined_labels)))
+        labels = {r["md5"]: float(r["label"]) for r in combined_rows if r["id"]}
+    elif args.labels:
         seed_csv, selection_csv = args.labels
         by_uuid = {r["uuid"]: r["label"] for r in csv.DictReader(open(seed_csv)) if r["label"]}
         labels = {r["md5"]: float(by_uuid[r["uuid"]])
@@ -69,6 +77,19 @@ def main():
             score = "" if np.isnan(scores[i]) else f"{scores[i]:.4f}"
             w.writerow([score, labels.get(r["md5"], ""), r["id"], r["source_rel"], r["md5"]])
 
+    if args.browser_labels_out and combined_rows:
+        # Browser-schema copy of the manual labels, now with new predicted_label.
+        score_by_id = {str(records[i]["id"]): ("" if np.isnan(scores[i]) else f"{scores[i]:.4f}")
+                       for i in range(len(records))}
+        with open(args.browser_labels_out, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=["uuid", "label", "timestamp", "predicted_label"])
+            w.writeheader()
+            for r in combined_rows:
+                if r["id"]:
+                    w.writerow({"uuid": r["id"], "label": r["label"],
+                                "timestamp": r["timestamp"],
+                                "predicted_label": score_by_id.get(r["id"], "")})
+        print(f"browser labels rewritten: {len([r for r in combined_rows if r['id']])} -> {args.browser_labels_out}")
     print(f"{len(records)} images scored -> {args.out} ({int(np.isnan(scores).sum())} without score)")
     print("quantiles 0/10/25/50/75/90/100:",
           np.round(np.nanquantile(scores, [0, .1, .25, .5, .75, .9, 1]), 3).tolist())

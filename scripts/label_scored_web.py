@@ -39,6 +39,8 @@ def page():
                      ("idx=first>=0?first:0; show();\n}\nfunction labeled",
                       "idx=first>=0?first:0; show();\n  $('#sort').onchange=e=>{reorder(); e.target.blur()};\n}\nfunction labeled"),
                      ("${it.uuid} ${it.source_rel||''}", "predicted=${it.score.toFixed(2)} ${it.source_rel||''}"),
+                     ("$('#prompt').textContent=it.prompt||'(no prompt)';",
+                      "$('#status').textContent='';fetch('/api/prompt/'+encodeURIComponent(it.uuid)).then(r=>r.json()).then(d=>{if(items[idx]===it)$('#prompt').textContent=d.prompt||'(no prompt)'}).catch(()=>{$('#prompt').textContent='(prompt unavailable)'});"),
                      ("Seed labeler</title>", "Score labeler</title>"),
                      ("<b>Seed labeler</b>", "<b>Score labeler</b>")]:
         assert old in html, f"label_seed_web's page changed: {old!r}"
@@ -47,10 +49,29 @@ def page():
 
 
 class Handler(base.Handler):
+    def log_message(self, fmt, *args):  # base class silences this; log for debugging
+        import sys
+        print(f"{self.address_string()} - - [{time.strftime('%d/%b/%Y %H:%M:%S')}] " + fmt % args, file=sys.stderr, flush=True)
+
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/api/items":  # prompt-less: ~300KB, not 4MB with all prompts
+            self.close_connection = True
+            data = json.dumps(self.server.items()).encode()
+            return self._send(200, data, "application/json",
+                              extra={"Cache-Control": "no-store", "Connection": "close"})
+        if path.startswith("/api/prompt/"):
+            rec = self.server.records.get(unquote(path[len('/api/prompt/'):]))
+            prompt = (rec or {}).get("prompt") or ""
+            return self._send(200, json.dumps({"prompt": prompt}).encode(), "application/json",
+                              extra={"Cache-Control": "no-store"})
         if not path.startswith("/img/"):
-            return super().do_GET()
+            try:
+                return super().do_GET()
+            except Exception:
+                import traceback, sys
+                traceback.print_exc(file=sys.stderr); sys.stderr.flush()
+                return self._send(500, b"internal error", "text/plain")
         rec = self.server.records.get(os.path.splitext(unquote(path[5:]))[0])
         if rec is None or not os.path.isfile(rec["source_abs"]):
             return self._send(404, b"not found", "text/plain")
@@ -79,7 +100,6 @@ class Server(base.ThreadingHTTPServer):
             mine = self._labels.get(r["id"], {}).get("label", r["label"])
             out.append({"uuid": r["id"], "score": float(r["score"]),
                         "label": float(mine) if mine not in (None, "") else None,
-                        "prompt": self.records[r["id"]].get("prompt") or "",
                         "source_rel": r["source_rel"]})
         return out
 
@@ -106,15 +126,16 @@ def main():
     ap.add_argument("--port", type=int, default=8767)
     args = ap.parse_args()
 
-    ip = base.tailscale_ip()
-    assert ip, "no Tailscale address; refusing to listen anywhere else"
     base.HTML = page()
-    server = Server((ip, args.port), args.manifest, args.scores, args.csv)
-    # Same self-signed cert as label_seed_web --https.
+    server = Server(("0.0.0.0", args.port), args.manifest, args.scores, args.csv)
+    # Same self-signed cert as label_seed_web --https (SANs cover LAN + Tailscale IPs).
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain("/tmp/label_seed_web_cert.pem", "/tmp/label_seed_web_key.pem")
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
-    print(f"https://{ip}:{args.port}/  ({len(server.scored)} images) -> {args.csv}")
+    for ip in {base.lan_ip(), base.tailscale_ip()}:
+        if ip:
+            print(f"https://{ip}:{args.port}/")
+    print(f"({len(server.scored)} images) -> {args.csv}")
     server.serve_forever()
 
 

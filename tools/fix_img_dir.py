@@ -21,7 +21,7 @@ def process_images(src_folder, tmp_folder):
                 print(f"Moved {file} to the tmp folder")
 
 if __name__ == "__main__":
-    target_folder = "/home/xander/Projects/cog/base-pipelines/base/xander/assets/example/combo"
-    tmp_directory = "/home/xander/Projects/cog/base-pipelines/base/xander/assets/example/combo_errored"
+    target_folder = "/home/xander/Projects/base-pipelines/base/xander/assets/example/combo"
+    tmp_directory = "/home/xander/Projects/base-pipelines/base/xander/assets/example/combo_errored"
 
     process_images(target_folder, tmp_directory)

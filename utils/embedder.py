@@ -156,6 +156,10 @@ class CustomImageDataset(Dataset):
         This provides more information to the classifier, and eg allows us to detect blurry images based on a small patch
         """
         img = transforms.ToTensor()(pil_img).to(self.device).unsqueeze(0)
+        return self.crops_from_tensor(img, sample_fraction_save_to_disk)
+
+    def crops_from_tensor(self, img, sample_fraction_save_to_disk=0.0):
+        """Same crops, from a (1, 3, H, W) float image in [0, 1] already on the target device."""
         c, h, w = img.shape[1:]
         crops, crop_names = [], []      
 
